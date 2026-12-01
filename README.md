@@ -200,7 +200,8 @@ error instead of stalling, and suggests setting `TERM=dumb`. In that mode
 stdin, which makes the command scriptable:
 
 ```sh
-printf '2\n1\nmyservice\n\n\n\n\n' | TERM=dumb decal --config-dir ./examples/templates
+printf '2\n1\nmyservice\n\n\n\n\n' |
+  TERM=dumb decal --config-dir ./examples/templates
 ```
 
 That answers the category (`2`, service), the template (`1`), and the service
@@ -283,18 +284,18 @@ mkdir -p /tmp/decal-smoke && cd /tmp/decal-smoke
 ## Development
 
 ```sh
-go test ./...
-go vet ./...
-go build .
+just check    # golangci-lint (with gofmt and go vet), go test -race
+just build    # bin/decal, stamped with git describe
 ```
 
 `decal --version` reports the version Go records at install time. To stamp a
 version into a local build, use `go build -ldflags "-X main.version=v1.0.0" .`.
 
-The root `main.go` is a thin entry point. The packages are kept independently
-testable: `internal/catalog` (discovery and metadata), `internal/generate`
-(filename validation and exclusive creation), and `internal/cli` (template
-rendering and the Huh-driven workflow, tested through a fake prompter).
+The root `main.go` is a thin entry point that cancels on `SIGINT`/`SIGTERM`. The
+packages are kept independently testable: `internal/catalog` (discovery and
+metadata), `internal/generate` (filename validation and exclusive creation), and
+`internal/cli` (template rendering and the Huh-driven workflow, tested through a
+fake prompter).
 
 ## License
 

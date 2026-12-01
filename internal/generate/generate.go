@@ -51,7 +51,7 @@ func Check(dir, name string) error {
 	case err == nil:
 		return fmt.Errorf("%w: %s", ErrExists, path)
 	case !errors.Is(err, fs.ErrNotExist):
-		return fmt.Errorf("cannot check %s: %w", path, err)
+		return fmt.Errorf("failed to check %s: %w", path, err)
 	}
 	return nil
 }
@@ -76,19 +76,19 @@ func Write(dir, name string, data []byte) (string, error) {
 		if errors.Is(err, os.ErrExist) {
 			return "", fmt.Errorf("%w: %s", ErrExists, path)
 		}
-		return "", fmt.Errorf("cannot create %s: %w", path, err)
+		return "", fmt.Errorf("failed to create %s: %w", path, err)
 	}
 
 	// The file is ours alone: O_EXCL proved it did not exist a moment ago, so
 	// an incomplete file is safe to remove.
 	if err := writeFile(file, data); err != nil {
-		file.Close()
+		_ = file.Close()
 		_ = os.Remove(path)
-		return "", fmt.Errorf("cannot write %s: %w", path, err)
+		return "", fmt.Errorf("failed to write %s: %w", path, err)
 	}
 	if err := file.Close(); err != nil {
 		_ = os.Remove(path)
-		return "", fmt.Errorf("cannot write %s: %w", path, err)
+		return "", fmt.Errorf("failed to write %s: %w", path, err)
 	}
 	return path, nil
 }

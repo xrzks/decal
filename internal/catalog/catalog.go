@@ -53,7 +53,7 @@ func Root(override string) (string, error) {
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", fmt.Errorf("cannot locate the home directory; pass --config-dir instead: %w", err)
+		return "", fmt.Errorf("failed to locate home directory (pass --config-dir instead): %w", err)
 	}
 	return filepath.Join(home, ".config", "decal"), nil
 }
@@ -73,9 +73,9 @@ func Load(root string) (categories []Category, problems []error, err error) {
 			return nil, nil, fmt.Errorf("template directory %s does not exist; create it or pass --config-dir", root)
 		}
 		if errors.Is(err, fs.ErrPermission) {
-			return nil, nil, fmt.Errorf("cannot read template directory %s: permission denied", root)
+			return nil, nil, fmt.Errorf("failed to read template directory %s: permission denied", root)
 		}
-		return nil, nil, fmt.Errorf("cannot read template directory %s: %w", root, err)
+		return nil, nil, fmt.Errorf("failed to read template directory %s: %w", root, err)
 	}
 
 	for _, entry := range entries {
@@ -121,7 +121,7 @@ func entryMode(dir string, entry fs.DirEntry) (fs.FileMode, error) {
 	path := filepath.Join(dir, entry.Name())
 	info, err := os.Stat(path)
 	if err != nil {
-		return 0, fmt.Errorf("cannot follow symlink %s: %w", path, err)
+		return 0, fmt.Errorf("failed to follow symlink %s: %w", path, err)
 	}
 	return info.Mode(), nil
 }
@@ -131,7 +131,7 @@ func entryMode(dir string, entry fs.DirEntry) (fs.FileMode, error) {
 func loadCategory(name, dir string) (Category, []error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return Category{}, []error{fmt.Errorf("cannot read category %q in %s: %w", name, filepath.Dir(dir), err)}
+		return Category{}, []error{fmt.Errorf("failed to read category %q in %s: %w", name, filepath.Dir(dir), err)}
 	}
 
 	category := Category{Name: name, Dir: dir}
@@ -166,7 +166,7 @@ func loadCategory(name, dir string) (Category, []error) {
 func loadTemplate(path string) (*Template, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("template %s: cannot read: %w", path, err)
+		return nil, fmt.Errorf("failed to read template %s: %w", path, err)
 	}
 	return Parse(path, data)
 }

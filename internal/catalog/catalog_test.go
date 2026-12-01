@@ -229,7 +229,7 @@ func TestLoadSkipsBrokenEntries(t *testing.T) {
 				}
 				return path
 			},
-			want: "cannot read",
+			want: "failed to read",
 		},
 		{
 			name: "dangling template symlink",
@@ -240,7 +240,7 @@ func TestLoadSkipsBrokenEntries(t *testing.T) {
 				}
 				return link
 			},
-			want: "cannot follow symlink",
+			want: "failed to follow symlink",
 		},
 		{
 			name: "dangling category symlink",
@@ -251,7 +251,7 @@ func TestLoadSkipsBrokenEntries(t *testing.T) {
 				}
 				return link
 			},
-			want: "cannot follow symlink",
+			want: "failed to follow symlink",
 		},
 		{
 			name: "malformed metadata in another category",

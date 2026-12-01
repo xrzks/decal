@@ -53,27 +53,29 @@ func New(version string) *cli.Command {
 		OnUsageError: func(_ context.Context, _ *cli.Command, err error, _ bool) error {
 			return fmt.Errorf("%w (see decal --help)", err)
 		},
-		Action: func(ctx context.Context, cmd *cli.Command) error {
-			if cmd.Args().Present() {
-				return fmt.Errorf("unexpected argument %q (see decal --help)", cmd.Args().First())
-			}
-			root, err := catalog.Root(cmd.String("config-dir"))
-			if err != nil {
-				return err
-			}
-			dir, err := os.Getwd()
-			if err != nil {
-				return fmt.Errorf("cannot determine the working directory: %w", err)
-			}
-
-			err = Run(ctx, root, huhPrompter{}, dir, cmd.Root().Writer, cmd.Root().ErrWriter)
-			if errors.Is(err, ErrCancelled) {
-				// Report it here; the caller only maps it to ExitCancelled.
-				fmt.Fprintln(cmd.Root().ErrWriter, "Cancelled. No file was created.")
-			}
-			return err
-		},
+		Action: runRoot,
 	}
+}
+
+func runRoot(ctx context.Context, cmd *cli.Command) error {
+	if cmd.Args().Present() {
+		return fmt.Errorf("unexpected argument %q (see decal --help)", cmd.Args().First())
+	}
+	root, err := catalog.Root(cmd.String("config-dir"))
+	if err != nil {
+		return err
+	}
+	dir, err := os.Getwd()
+	if err != nil {
+		return fmt.Errorf("failed to get working directory: %w", err)
+	}
+
+	err = Run(ctx, root, huhPrompter{in: cmd.Root().Reader, out: cmd.Root().ErrWriter}, dir, cmd.Root().Writer, cmd.Root().ErrWriter)
+	if errors.Is(err, ErrCancelled) {
+		// Report it here; the caller only maps it to ExitCancelled.
+		_, _ = fmt.Fprintln(cmd.Root().ErrWriter, "Cancelled. No file was created.")
+	}
+	return err
 }
 
 // Run drives the whole workflow: discover, prompt, render, validate, create.
@@ -81,7 +83,7 @@ func New(version string) *cli.Command {
 func Run(ctx context.Context, root string, prompter Prompter, dir string, out, errOut io.Writer) error {
 	categories, problems, err := catalog.Load(root)
 	for _, problem := range problems {
-		fmt.Fprintf(errOut, "warning: skipped %v\n", problem)
+		_, _ = fmt.Fprintf(errOut, "warning: skipped %v\n", problem)
 	}
 	if err != nil {
 		return err
@@ -101,7 +103,7 @@ func Run(ctx context.Context, root string, prompter Prompter, dir string, out, e
 	// cost the user their answers.
 	if !strings.Contains(template.Output, "{{") {
 		if err := generate.Check(dir, template.Output); err != nil {
-			return fmt.Errorf("template %s: %w", template.Path, err)
+			return fmt.Errorf("failed to generate from template %s: %w", template.Path, err)
 		}
 	}
 
@@ -115,11 +117,11 @@ func Run(ctx context.Context, root string, prompter Prompter, dir string, out, e
 
 	path, err := produce(template, answers, dir)
 	if err != nil {
-		return fmt.Errorf("template %s: %w", template.Path, err)
+		return fmt.Errorf("failed to generate from template %s: %w", template.Path, err)
 	}
 
-	fmt.Fprintf(out, "Created %s\n", path)
-	return nil
+	_, err = fmt.Fprintf(out, "Created %s\n", path)
+	return err
 }
 
 // checkOutputName reports why answers render to an output name that cannot be

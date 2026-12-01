@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -11,23 +12,12 @@ import (
 	"testing"
 )
 
-func promptStdin(t *testing.T, input string) {
+// promptStdin returns a prompter that answers from input in accessible mode
+// and discards the prompts.
+func promptStdin(t *testing.T, input string) huhPrompter {
 	t.Helper()
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { r.Close() })
-	// Write asynchronously: input larger than the pipe buffer would otherwise
-	// block before anything reads it.
-	go func() {
-		defer w.Close()
-		_, _ = w.WriteString(input)
-	}()
-	original := os.Stdin
-	os.Stdin = r
-	t.Cleanup(func() { os.Stdin = original })
 	t.Setenv("TERM", "dumb")
+	return huhPrompter{in: strings.NewReader(input), out: io.Discard}
 }
 
 func TestRealPrompterEOFLeavesNoFile(t *testing.T) {
@@ -50,11 +40,11 @@ func TestRealPrompterEOFLeavesNoFile(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			promptStdin(t, tt.input)
+			p := promptStdin(t, tt.input)
 			root := t.TempDir()
 			addTemplate(t, root, "docs", "a.tmpl", "---\noutput: a.txt\nfields:\n"+tt.fields+"---\nbody\n")
 			dir := t.TempDir()
-			err := Run(context.Background(), root, huhPrompter{}, dir, &strings.Builder{}, io.Discard)
+			err := Run(context.Background(), root, p, dir, &strings.Builder{}, io.Discard)
 			if !errors.Is(err, ErrCancelled) {
 				t.Fatalf("Run = %v, want ErrCancelled", err)
 			}
@@ -66,13 +56,13 @@ func TestRealPrompterEOFLeavesNoFile(t *testing.T) {
 }
 
 func TestRealPrompterNoTerminal(t *testing.T) {
-	promptStdin(t, "1\n1\n")
+	p := promptStdin(t, "1\n1\n")
 	t.Setenv("TERM", "xterm")
 	root := t.TempDir()
 	addTemplate(t, root, "docs", "a.tmpl", "---\noutput: a.txt\n---\nbody\n")
 	addTemplate(t, root, "docs", "b.tmpl", "---\noutput: b.txt\n---\nbody\n")
 	dir := t.TempDir()
-	err := Run(context.Background(), root, huhPrompter{}, dir, &strings.Builder{}, io.Discard)
+	err := Run(context.Background(), root, p, dir, &strings.Builder{}, io.Discard)
 	if !errors.Is(err, ErrNoTerminal) {
 		t.Fatalf("Run = %v, want ErrNoTerminal", err)
 	}
@@ -83,12 +73,12 @@ func TestRealPrompterNoTerminal(t *testing.T) {
 
 func TestRealPrompterPicksLoneChoicesWithoutPrompting(t *testing.T) {
 	// No prompt is needed, so no terminal is either.
-	promptStdin(t, "")
+	p := promptStdin(t, "")
 	t.Setenv("TERM", "xterm")
 	root := t.TempDir()
 	addTemplate(t, root, "docs", "a.tmpl", "---\noutput: a.txt\n---\nbody\n")
 	dir := t.TempDir()
-	if err := Run(context.Background(), root, huhPrompter{}, dir, &strings.Builder{}, io.Discard); err != nil {
+	if err := Run(context.Background(), root, p, dir, &strings.Builder{}, io.Discard); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "a.txt")); err != nil {
@@ -97,29 +87,19 @@ func TestRealPrompterPicksLoneChoicesWithoutPrompting(t *testing.T) {
 }
 
 func TestRealPrompterAccessibleOutputIsPlainAndOnStderr(t *testing.T) {
-	promptStdin(t, "")
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	original := os.Stderr
-	os.Stderr = w
-	t.Cleanup(func() { os.Stderr = original })
+	p := promptStdin(t, "")
+	var prompts bytes.Buffer
+	p.out = &prompts
 	root := t.TempDir()
 	addTemplate(t, root, "docs", "a.tmpl", "---\noutput: a.txt\n---\nbody\n")
-	_ = Run(context.Background(), root, huhPrompter{}, t.TempDir(), &strings.Builder{}, io.Discard)
-	w.Close()
-	data, err := io.ReadAll(r)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(data), "Choose a category") || strings.Contains(string(data), "\x1b[") {
-		t.Fatalf("prompt output = %q, want plain text", data)
+	_ = Run(context.Background(), root, p, t.TempDir(), &strings.Builder{}, io.Discard)
+	if !strings.Contains(prompts.String(), "Choose a category") || strings.Contains(prompts.String(), "\x1b[") {
+		t.Fatalf("prompt output = %q, want plain text", prompts.String())
 	}
 }
 
 func TestRealPrompterAccessibleSubmission(t *testing.T) {
-	promptStdin(t, "1\n1\nhello\n1\n0\n")
+	p := promptStdin(t, "1\n1\nhello\n1\n0\n")
 	root := t.TempDir()
 	addTemplate(t, root, "docs", "a.tmpl", `---
 output: a.txt
@@ -135,7 +115,7 @@ fields:
 {{ .title }}:{{ range .choices }}{{ . }}{{ end }}
 `)
 	dir := t.TempDir()
-	if err := Run(context.Background(), root, huhPrompter{}, dir, &strings.Builder{}, io.Discard); err != nil {
+	if err := Run(context.Background(), root, p, dir, &strings.Builder{}, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(filepath.Join(dir, "a.txt"))
@@ -145,7 +125,7 @@ fields:
 }
 
 func TestRealPrompterAccessibleUsesDefaultOnBlankLine(t *testing.T) {
-	promptStdin(t, "1\n1\n\n")
+	p := promptStdin(t, "1\n1\n\n")
 	root := t.TempDir()
 	addTemplate(t, root, "docs", "a.tmpl", `---
 output: a.txt
@@ -158,7 +138,7 @@ fields:
 {{ .name }}
 `)
 	dir := t.TempDir()
-	if err := Run(context.Background(), root, huhPrompter{}, dir, &strings.Builder{}, io.Discard); err != nil {
+	if err := Run(context.Background(), root, p, dir, &strings.Builder{}, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(filepath.Join(dir, "a.txt"))
@@ -168,7 +148,7 @@ fields:
 }
 
 func TestRealPrompterRejectsOverlongLine(t *testing.T) {
-	promptStdin(t, "1\n1\n"+strings.Repeat("a", bufio.MaxScanTokenSize+1)+"\n")
+	p := promptStdin(t, "1\n1\n"+strings.Repeat("a", bufio.MaxScanTokenSize+1)+"\n")
 	root := t.TempDir()
 	addTemplate(t, root, "docs", "a.tmpl", `---
 output: a.txt
@@ -180,7 +160,7 @@ fields:
 [{{ .body }}]
 `)
 	dir := t.TempDir()
-	err := Run(context.Background(), root, huhPrompter{}, dir, &strings.Builder{}, io.Discard)
+	err := Run(context.Background(), root, p, dir, &strings.Builder{}, io.Discard)
 	if !errors.Is(err, errLineTooLong) {
 		t.Fatalf("Run = %v, want errLineTooLong", err)
 	}
@@ -213,11 +193,11 @@ fields:
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			promptStdin(t, tt.input)
+			p := promptStdin(t, tt.input)
 			root := t.TempDir()
 			addTemplate(t, root, "docs", "a.tmpl", template)
 			dir := t.TempDir()
-			if err := Run(context.Background(), root, huhPrompter{}, dir, &strings.Builder{}, io.Discard); err != nil {
+			if err := Run(context.Background(), root, p, dir, &strings.Builder{}, io.Discard); err != nil {
 				t.Fatal(err)
 			}
 			data, err := os.ReadFile(filepath.Join(dir, "a.txt"))
@@ -229,11 +209,11 @@ fields:
 }
 
 func TestRealPrompterAccessibleRequiredMultiSelectRejectsBlankWithoutSelection(t *testing.T) {
-	promptStdin(t, "1\n1\n\n")
+	p := promptStdin(t, "1\n1\n\n")
 	root := t.TempDir()
 	addTemplate(t, root, "docs", "a.tmpl", "---\noutput: a.txt\nfields:\n  - key: x\n    type: multiselect\n    required: true\n    options: [{value: a}]\n---\nbody\n")
 	dir := t.TempDir()
-	err := Run(context.Background(), root, huhPrompter{}, dir, &strings.Builder{}, io.Discard)
+	err := Run(context.Background(), root, p, dir, &strings.Builder{}, io.Discard)
 	if !errors.Is(err, ErrCancelled) {
 		t.Fatalf("Run = %v, want ErrCancelled once input ends after the rejected blank line", err)
 	}
@@ -254,7 +234,7 @@ func TestBlankConfirmsOnlyRewritesBlankLines(t *testing.T) {
 }
 
 func TestCommandCancellationReportsOnStderr(t *testing.T) {
-	promptStdin(t, "")
+	t.Setenv("TERM", "dumb")
 	root := t.TempDir()
 	addTemplate(t, root, "docs", "a.tmpl", "---\noutput: a.txt\n---\nbody\n")
 	dir := t.TempDir()
@@ -262,7 +242,7 @@ func TestCommandCancellationReportsOnStderr(t *testing.T) {
 
 	var stdout, stderr strings.Builder
 	cmd := New("test")
-	cmd.Writer, cmd.ErrWriter = &stdout, &stderr
+	cmd.Writer, cmd.ErrWriter, cmd.Reader = &stdout, &stderr, strings.NewReader("")
 	err := cmd.Run(context.Background(), []string{"decal", "--config-dir", root})
 	if !errors.Is(err, ErrCancelled) {
 		t.Fatalf("Run = %v, want ErrCancelled so main exits with ExitCancelled", err)

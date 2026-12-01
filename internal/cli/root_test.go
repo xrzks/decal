@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -219,7 +220,7 @@ func TestRunCancellationLeavesNoFile(t *testing.T) {
 func TestRunRejectsMalformedMetadataBeforePrompting(t *testing.T) {
 	sources := map[string]string{
 		"missing output":   "---\nname: Broken\n---\nbody\n",
-		"undeclared field": "---\nname: Broken\noutput: a.md\nfields:\n  - key: name\n    type: input\n---\n{{ .nmae }}\n",
+		"undeclared field": "---\nname: Broken\noutput: a.md\nfields:\n  - key: name\n    type: input\n---\n{{ .nmae }}\n", //nolint:misspell // deliberate typo
 	}
 	for name, source := range sources {
 		t.Run(name, func(t *testing.T) {
@@ -372,7 +373,7 @@ func TestRunRenderErrorsCreateNothing(t *testing.T) {
 
 			prompter := &fakePrompter{categoryName: "docs", templateName: "a.md", answers: map[string]any{"x": "a"}}
 			err := Run(context.Background(), root, prompter, dir, &strings.Builder{}, io.Discard)
-			if err == nil || !strings.Contains(err.Error(), part) || !strings.Contains(err.Error(), "cannot execute") {
+			if err == nil || !strings.Contains(err.Error(), part) || !strings.Contains(err.Error(), "failed to execute") {
 				t.Fatalf("err = %v, want it to name the %s", err, part)
 			}
 			if names := listDir(t, dir); len(names) != 0 {
@@ -463,31 +464,63 @@ func TestExampleServiceTemplateIsFormattedGo(t *testing.T) {
 	}
 }
 
-func TestVersionFlag(t *testing.T) {
-	var stdout strings.Builder
-	cmd := New("v1.2.3")
-	cmd.Writer = &stdout
-	if err := cmd.Run(context.Background(), []string{"decal", "--version"}); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if got, want := stdout.String(), "decal version v1.2.3\n"; got != want {
-		t.Fatalf("--version printed %q, want %q", got, want)
+// run executes the command with captured output, as main would.
+func run(t *testing.T, args ...string) (stdout, stderr string, err error) {
+	t.Helper()
+	var out, diagnostics bytes.Buffer
+	cmd := New("test")
+	cmd.Writer, cmd.ErrWriter, cmd.Reader = &out, &diagnostics, strings.NewReader("")
+	err = cmd.Run(context.Background(), append([]string{"decal"}, args...))
+	return out.String(), diagnostics.String(), err
+}
+
+func TestHelp(t *testing.T) {
+	for _, flag := range []string{"--help", "-h"} {
+		t.Run(flag, func(t *testing.T) {
+			out, diagnostics, err := run(t, flag)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{"decal", "generate a file from a reusable template", "--config-dir", "--help", "--version"} {
+				if !strings.Contains(out, want) {
+					t.Errorf("help missing %q: %s", want, out)
+				}
+			}
+			if diagnostics != "" {
+				t.Fatalf("unexpected diagnostics: %s", diagnostics)
+			}
+		})
 	}
 }
 
-func TestCommandRejectsBadUsage(t *testing.T) {
-	for _, args := range [][]string{{"--bogus"}, {"extra"}} {
-		var stdout, stderr strings.Builder
-		cmd := New("test")
-		cmd.Writer, cmd.ErrWriter = &stdout, &stderr
-		err := cmd.Run(context.Background(), append([]string{"decal"}, args...))
-		if err == nil || !strings.Contains(err.Error(), "see decal --help") {
-			t.Fatalf("%v: err = %v, want a usage error", args, err)
-		}
-		// main prints the returned error; nothing else may be printed.
-		if stdout.Len() > 0 || stderr.Len() > 0 {
-			t.Fatalf("%v: printed stdout=%q stderr=%q, want nothing", args, stdout.String(), stderr.String())
-		}
+func TestVersion(t *testing.T) {
+	out, diagnostics, err := run(t, "--version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "decal version test\n"; out != want {
+		t.Fatalf("--version printed %q, want %q", out, want)
+	}
+	if diagnostics != "" {
+		t.Fatalf("unexpected diagnostics: %s", diagnostics)
+	}
+}
+
+func TestInvalidArguments(t *testing.T) {
+	for _, args := range [][]string{{"--bogus"}, {"extra"}, {"--config-dir"}} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			out, diagnostics, err := run(t, args...)
+			if err == nil {
+				t.Fatal("expected error")
+			}
+			if !strings.Contains(err.Error(), "see decal --help") {
+				t.Fatalf("error does not point at --help: %v", err)
+			}
+			// main prints the returned error; nothing else may be printed.
+			if out != "" || diagnostics != "" {
+				t.Fatalf("returned error should be reported only by main: stdout=%q stderr=%q", out, diagnostics)
+			}
+		})
 	}
 }
 

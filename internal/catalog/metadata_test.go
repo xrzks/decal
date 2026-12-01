@@ -326,8 +326,8 @@ func TestParseRejectsUndeclaredFields(t *testing.T) {
 	}{
 		{
 			name:   "body",
-			source: "---\noutput: a.txt\n" + fields + "---\nhello\n{{ .nmae }}\n",
-			want:   []string{"body:2:", `field "nmae" is not declared`, "(declared: name, tags)"},
+			source: "---\noutput: a.txt\n" + fields + "---\nhello\n{{ .nmae }}\n",                 //nolint:misspell // deliberate typo
+			want:   []string{"body:2:", `field "nmae" is not declared`, "(declared: name, tags)"}, //nolint:misspell // deliberate typo
 		},
 		{
 			name:   "output without fields",
@@ -341,13 +341,13 @@ func TestParseRejectsUndeclaredFields(t *testing.T) {
 		},
 		{
 			name:   "root variable inside range",
-			source: "---\noutput: a.txt\n" + fields + "---\n{{ range .tags }}{{ $.nmae }}{{ end }}\n",
-			want:   []string{`field "nmae" is not declared`},
+			source: "---\noutput: a.txt\n" + fields + "---\n{{ range .tags }}{{ $.nmae }}{{ end }}\n", //nolint:misspell // deliberate typo
+			want:   []string{`field "nmae" is not declared`},                                          //nolint:misspell // deliberate typo
 		},
 		{
 			name:   "parenthesized pipeline",
-			source: "---\noutput: a.txt\n" + fields + "---\n{{ printf \"%s\" (.nmae) }}\n",
-			want:   []string{`field "nmae" is not declared`},
+			source: "---\noutput: a.txt\n" + fields + "---\n{{ printf \"%s\" (.nmae) }}\n", //nolint:misspell // deliberate typo
+			want:   []string{`field "nmae" is not declared`},                               //nolint:misspell // deliberate typo
 		},
 		{
 			name:   "range else",

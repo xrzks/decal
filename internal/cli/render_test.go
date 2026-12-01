@@ -51,7 +51,7 @@ func TestRenderParseErrorNamesThePart(t *testing.T) {
 	if err == nil {
 		t.Fatal("renderPart succeeded, want a parse error")
 	}
-	if !strings.Contains(err.Error(), "output filename") || !strings.Contains(err.Error(), "cannot parse template") {
+	if !strings.Contains(err.Error(), "output filename") || !strings.Contains(err.Error(), "failed to parse") {
 		t.Fatalf("err = %v, want an output filename parse error", err)
 	}
 }

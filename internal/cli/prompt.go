@@ -20,16 +20,21 @@ import (
 )
 
 // huhPrompter drives the interactive Charmbracelet Huh forms.
-type huhPrompter struct{}
+// Prompts are read from in and drawn on out, which is stderr so stdout carries
+// only the created path.
+type huhPrompter struct {
+	in  io.Reader
+	out io.Writer
+}
 
-func (huhPrompter) ChooseCategory(ctx context.Context, categories []catalog.Category) (catalog.Category, error) {
-	return choose(ctx, "category selection", "Choose a category", categories,
+func (p huhPrompter) ChooseCategory(ctx context.Context, categories []catalog.Category) (catalog.Category, error) {
+	return choose(ctx, p, "category selection", "Choose a category", categories,
 		func(c catalog.Category) string { return c.Name },
 		func(c catalog.Category) string { return c.Dir })
 }
 
-func (huhPrompter) ChooseTemplate(ctx context.Context, templates []*catalog.Template) (*catalog.Template, error) {
-	return choose(ctx, "template selection", "Choose a template", templates,
+func (p huhPrompter) ChooseTemplate(ctx context.Context, templates []*catalog.Template) (*catalog.Template, error) {
+	return choose(ctx, p, "template selection", "Choose a template", templates,
 		func(t *catalog.Template) string { return t.Name },
 		func(t *catalog.Template) string { return t.Path })
 }
@@ -76,7 +81,7 @@ func terminalTheme(isDark bool) *huh.Styles {
 // resolving the answer back to the item whose key was selected. A lone item is
 // picked without asking, except in accessible mode, where scripted answers are
 // positional and must not shift when a second item is added.
-func choose[T any](ctx context.Context, what, title string, items []T, label, key func(T) string) (T, error) {
+func choose[T any](ctx context.Context, p huhPrompter, what, title string, items []T, label, key func(T) string) (T, error) {
 	if len(items) == 1 && !accessibleMode() {
 		return items[0], nil
 	}
@@ -95,19 +100,19 @@ func choose[T any](ctx context.Context, what, title string, items []T, label, ke
 			Options(options...).
 			Value(&chosen),
 	)).WithShowHelp(false).WithTheme(huh.ThemeFunc(terminalTheme))
-	if err := runPrompt(ctx, form, nil); err != nil {
+	if err := p.runPrompt(ctx, form, nil); err != nil {
 		return zero, promptError(what, err)
 	}
 
 	item, ok := byKey[chosen]
 	if !ok {
-		return zero, fmt.Errorf("%s failed: no selection was made", what)
+		return zero, fmt.Errorf("failed to complete %s: no selection was made", what)
 	}
 	return item, nil
 }
 
-func (huhPrompter) Form(ctx context.Context, template *catalog.Template, checkOutput func(map[string]any) error) (map[string]any, error) {
-	input := &promptInput{Reader: os.Stdin}
+func (p huhPrompter) Form(ctx context.Context, template *catalog.Template, checkOutput func(map[string]any) error) (map[string]any, error) {
+	input := &promptInput{Reader: p.in}
 	accessible := accessibleMode()
 	answers := make(map[string]any, len(template.Fields))
 	groups := make([]*huh.Group, 0, len(template.Fields))
@@ -208,7 +213,7 @@ func (huhPrompter) Form(ctx context.Context, template *catalog.Template, checkOu
 		}
 	}
 
-	if err := runPrompt(ctx, huh.NewForm(groups...).WithShowHelp(false).WithTheme(huh.ThemeFunc(terminalTheme)), input); err != nil {
+	if err := p.runPrompt(ctx, huh.NewForm(groups...).WithShowHelp(false).WithTheme(huh.ThemeFunc(terminalTheme)), input); err != nil {
 		return nil, promptError("form", err)
 	}
 
@@ -222,22 +227,29 @@ func (huhPrompter) Form(ctx context.Context, template *catalog.Template, checkOu
 // stdin instead of drawing a full-screen form.
 func accessibleMode() bool { return os.Getenv("TERM") == "dumb" }
 
+// isTerminal reports whether stream is a terminal; anything that is not a
+// file, such as a test's buffer, is not.
+func isTerminal(stream any) bool {
+	f, ok := stream.(*os.File)
+	return ok && term.IsTerminal(f.Fd())
+}
+
 // Huh's accessible mode swallows read errors, including EOF. Track them so
 // defaults are never accepted when input ends before the user submits a prompt.
-func runPrompt(ctx context.Context, form *huh.Form, input *promptInput) error {
+func (p huhPrompter) runPrompt(ctx context.Context, form *huh.Form, input *promptInput) error {
 	if !accessibleMode() {
 		// Huh's full-screen mode needs a terminal: without one Bubble Tea's
 		// input loop stalls until its two-minute timeout. Prompts are drawn on
 		// stderr, keeping stdout for the created path.
-		if !term.IsTerminal(os.Stdin.Fd()) || !term.IsTerminal(os.Stderr.Fd()) {
+		if !isTerminal(p.in) || !isTerminal(p.out) {
 			return ErrNoTerminal
 		}
-		return form.WithOutput(os.Stderr).RunWithContext(ctx)
+		return form.WithInput(p.in).WithOutput(p.out).RunWithContext(ctx)
 	}
 	if input == nil {
-		input = &promptInput{Reader: os.Stdin}
+		input = &promptInput{Reader: p.in}
 	}
-	err := runAccessible(ctx, form, input)
+	err := runAccessible(ctx, form, input, p.out)
 	if errors.Is(input.err, io.EOF) {
 		return huh.ErrUserAborted
 	}
@@ -250,7 +262,7 @@ func runPrompt(ctx context.Context, form *huh.Form, input *promptInput) error {
 // Huh's accessible Select indexes its options with the integer returned by its
 // prompt helper, which is out of range when EOF follows invalid input. Recover
 // that panic; runPrompt turns the tracked read error into a cancellation.
-func runAccessible(ctx context.Context, form *huh.Form, input *promptInput) (err error) {
+func runAccessible(ctx context.Context, form *huh.Form, input *promptInput, out io.Writer) (err error) {
 	defer func() {
 		recovered := recover()
 		if recovered == nil {
@@ -263,7 +275,7 @@ func runAccessible(ctx context.Context, form *huh.Form, input *promptInput) (err
 	}()
 	// Prompts go to stderr, keeping stdout for the created path. Downsample
 	// Huh's styled text so TERM=dumb and pipes get plain text.
-	output := colorprofile.NewWriter(os.Stderr, os.Environ())
+	output := colorprofile.NewWriter(out, os.Environ())
 	return form.WithInput(input).WithOutput(output).RunWithContext(ctx)
 }
 
@@ -379,5 +391,5 @@ func promptError(what string, err error) error {
 	if errors.Is(err, ErrNoTerminal) {
 		return ErrNoTerminal
 	}
-	return fmt.Errorf("%s failed: %w", what, err)
+	return fmt.Errorf("failed to complete %s: %w", what, err)
 }
