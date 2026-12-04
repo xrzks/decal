@@ -2,6 +2,7 @@
 name: Meeting notes
 output: meeting-notes.md
 ---
+
 # Meeting notes
 
 ## Attendees
